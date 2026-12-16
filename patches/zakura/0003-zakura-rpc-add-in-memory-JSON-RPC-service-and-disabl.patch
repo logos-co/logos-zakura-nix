@@ -1,0 +1,162 @@
+From 3dfe0b424cb800dba8f59b5a34a077a5855fdf31 Mon Sep 17 00:00:00 2001
+From: Dario Gabriel Lipicar <dario@status.im>
+Date: Mon, 14 Dec 2026 16:34:47 -0300
+Subject: [PATCH 3/3] zakura-rpc: add in-memory JSON-RPC service and disable
+ process-killing stop RPC
+
+---
+ crates/zakura-rpc/src/methods.rs | 20 ++----------
+ crates/zakura-rpc/src/node.rs    | 10 ++++++
+ crates/zakura-rpc/src/server.rs  | 54 ++++++++++++++++++++++++++++++++
+ 3 files changed, 67 insertions(+), 17 deletions(-)
+
+diff --git a/crates/zakura-rpc/src/methods.rs b/crates/zakura-rpc/src/methods.rs
+index 75cd69a..4275f87 100644
+--- a/crates/zakura-rpc/src/methods.rs
++++ b/crates/zakura-rpc/src/methods.rs
+@@ -106,7 +106,7 @@ use crate::{
+ };
+ 
+ pub(crate) mod hex_data;
+-pub(crate) mod trees;
++pub mod trees;
+ pub(crate) mod types;
+ 
+ use hex_data::HexData;
+@@ -3744,24 +3744,10 @@ where
+ 
+     fn stop(&self) -> Result<String> {
+         #[cfg(not(target_os = "windows"))]
+-        if self.network.is_regtest() {
+-            match unix::raise_interrupt() {
+-                Ok(_) => Ok("Zakura server stopping".to_string()),
+-                Err(error) => Err(ErrorObject::new(
+-                    ErrorCode::InternalError,
+-                    format!("Failed to shut down: {error}").as_str(),
+-                )),
+-            }
+-        } else {
+-            Err(ErrorObject::new(
+-                ErrorCode::MethodNotFound,
+-                "stop is only available on regtest networks",
+-            ))
+-        }
+-        #[cfg(target_os = "windows")]
++        let _ = unix::raise_interrupt;
+         Err(ErrorObject::new(
+             ErrorCode::MethodNotFound,
+-            "stop is not available in windows targets",
++            "stop is disabled when Zakura is embedded in-process",
+         ))
+     }
+ 
+diff --git a/crates/zakura-rpc/src/node.rs b/crates/zakura-rpc/src/node.rs
+index b127fe9..74b3749 100644
+--- a/crates/zakura-rpc/src/node.rs
++++ b/crates/zakura-rpc/src/node.rs
+@@ -29,6 +29,7 @@ use zakura_state::{LatestChainTip, ReadStateService};
+ 
+ #[cfg(feature = "indexer-rpc")]
+ use crate::indexer;
++pub use crate::server::InMemoryRpcService;
+ use crate::{
+     config,
+     methods::{types::miner_mesh_info::MinerMeshSources, LoggedLastEvent, RpcImpl},
+@@ -156,6 +157,15 @@ pub fn new_rpc_impl(
+     (rpc_impl, rpc_tx_queue_handle)
+ }
+ 
++
++/// Builds an in-memory JSON-RPC handler over `rpc` with no TCP socket or cookie auth.
++pub fn in_memory_rpc_service(
++    rpc: &NodeRpcImpl,
++    max_response_body_size: usize,
++) -> Result<InMemoryRpcService, BoxError> {
++    RpcServer::in_memory_service(rpc.clone(), max_response_body_size)
++}
++
+ /// Starts the node's public RPC server. See [`RpcServer::start`].
+ pub fn start_server(
+     rpc: &NodeRpcImpl,
+diff --git a/crates/zakura-rpc/src/server.rs b/crates/zakura-rpc/src/server.rs
+index eda4b8a..fc1d749 100644
+--- a/crates/zakura-rpc/src/server.rs
++++ b/crates/zakura-rpc/src/server.rs
+@@ -37,6 +37,8 @@ use zakura_chain::{
+     block::MAX_BLOCK_BYTES, chain_sync_status::ChainSyncStatus, chain_tip::ChainTip,
+     parameters::Network,
+ };
++use tower::util::BoxCloneSyncService;
++use crate::server::rpc_service::handle_rpc_call;
+ use zakura_consensus::router::service_trait::BlockVerifierService;
+ use zakura_network::AddressBookPeers;
+ use zakura_node_services::mempool::MempoolService;
+@@ -149,6 +151,9 @@ const FIRST_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+ /// logs.
+ const MAX_RPC_LOG_CHARS: usize = 1024;
+ 
++/// A boxed in-memory JSON-RPC handler taking one JSON-RPC request string and returning JSON.
++pub type InMemoryRpcService = BoxCloneSyncService<String, String, tower::BoxError>;
++
+ impl RpcServer {
+     /// Starts the primary RPC server.
+     ///
+@@ -200,6 +205,55 @@ impl RpcServer {
+     /// # Panics
+     ///
+     /// - If [`Config::admin_listen_addr`](config::rpc::Config::admin_listen_addr) is `None`.
++    /// Builds an in-memory JSON-RPC handler exposing [`RpcSurface::Full`] with no TCP listener.
++    pub fn in_memory_service<
++        Mempool,
++        State,
++        ReadState,
++        Tip,
++        BlockVerifierRouter,
++        SyncStatus,
++        AddressBook,
++    >(
++        rpc: RpcImpl<Mempool, State, ReadState, Tip, AddressBook, BlockVerifierRouter, SyncStatus>,
++        max_response_body_size: usize,
++    ) -> Result<InMemoryRpcService, tower::BoxError>
++    where
++        Mempool: MempoolService,
++        State: StateService,
++        ReadState: ReadStateService,
++        Tip: ChainTip + Clone + Send + Sync + 'static,
++        AddressBook: AddressBookPeers + Clone + Send + Sync + 'static,
++        BlockVerifierRouter: BlockVerifierService,
++        SyncStatus: ChainSyncStatus + Clone + Send + Sync + 'static,
++    {
++        let surface = RpcSurface::Full;
++        let rpc = rpc.with_rpc_surface(surface);
++        let enabled_methods = enabled_rpc_methods(registered_methods(&rpc), surface)?;
++        let rpc_service = RpcLoggerMiddleware::new(
++            FixRpcResponseMiddleware::new(RpcMetricsMiddleware::new(RpcTracingMiddleware::new(
++                RpcService::new(rpc, enabled_methods, max_response_body_size),
++            ))),
++            MAX_RPC_LOG_CHARS,
++        );
++        let service = tower::service_fn(move |body: String| {
++            let rpc_service = rpc_service.clone();
++            async move {
++                let is_single = !body.trim_start().starts_with('[');
++                let response = handle_rpc_call(
++                    body.as_bytes(),
++                    is_single,
++                    &rpc_service,
++                    MAX_RPC_BATCH_REQUESTS,
++                    max_response_body_size,
++                )
++                .await;
++                Ok::<_, tower::BoxError>(response.into_json().get().to_owned())
++            }
++        });
++        Ok(BoxCloneSyncService::new(service))
++    }
++
+     pub async fn start_admin<
+         Mempool,
+         State,
+-- 
+2.54.0 (Apple Git-157)
+

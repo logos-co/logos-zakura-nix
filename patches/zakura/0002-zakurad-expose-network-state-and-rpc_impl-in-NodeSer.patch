@@ -1,0 +1,45 @@
+From 1d61b396b6cc24b982c8619108c833ad2b03b764 Mon Sep 17 00:00:00 2001
+From: Dario Gabriel Lipicar <dario@status.im>
+Date: Mon, 14 Dec 2026 16:17:34 -0300
+Subject: [PATCH 2/3] zakurad: expose network, state, and rpc_impl in
+ NodeServices
+
+---
+ crates/zakurad/src/commands/start.rs | 3 +++
+ crates/zakurad/src/node.rs           | 6 ++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/crates/zakurad/src/commands/start.rs b/crates/zakurad/src/commands/start.rs
+index 4bca1fc..dbc47ca 100644
+--- a/crates/zakurad/src/commands/start.rs
++++ b/crates/zakurad/src/commands/start.rs
+@@ -1358,6 +1358,9 @@ impl StartCmd {
+         node_tasks.supervise("rpc transaction queue", rpc_tx_queue_handle, Ok);
+ 
+         let node_services = ready.as_ref().map(|_| crate::node::NodeServices {
++            network: config.network.network.clone(),
++            state: state.clone(),
++            rpc_impl: rpc_impl.clone(),
+             read_state: read_only_state_service.clone(),
+             latest_chain_tip: latest_chain_tip.clone(),
+             chain_tip_change: chain_tip_change.clone(),
+diff --git a/crates/zakurad/src/node.rs b/crates/zakurad/src/node.rs
+index 1eea7ac..fa05ae4 100644
+--- a/crates/zakurad/src/node.rs
++++ b/crates/zakurad/src/node.rs
+@@ -10,6 +10,12 @@ pub use zakura_network::zakura::CustomService;
+ /// Initialized services for an embedding application.
+ #[derive(Clone)]
+ pub struct NodeServices {
++    /// The configured Zcash network.
++    pub network: zakura_chain::parameters::Network,
++    /// Buffered write access to chain state.
++    pub state: zakura_rpc::node::NodeState,
++    /// The node's configured RPC implementation.
++    pub rpc_impl: zakura_rpc::node::NodeRpcImpl,
+     /// Queries against the current best chain.
+     pub read_state: zakura_state::ReadStateService,
+     /// The current best chain tip.
+-- 
+2.54.0 (Apple Git-157)
+

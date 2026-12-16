@@ -1,0 +1,148 @@
+From cae7deecb9ac22b6093abe1f4b9413c6da9579b7 Mon Sep 17 00:00:00 2001
+From: Dario Gabriel Lipicar <dario@status.im>
+Date: Mon, 14 Dec 2026 16:17:34 -0300
+Subject: [PATCH 1/3] libzakurad: export restart helpers, batch verifier init;
+ EOS returns an error
+
+end_of_support::check returns an error past the last supported height instead of
+panicking, so the node stops through its task supervisor and a process hosting it
+survives the halt. It still stops: an unsupported release must not keep running.
+---
+ crates/zakura-chain/src/shutdown.rs           |  5 +++++
+ crates/zakura-consensus/src/lib.rs            |  2 +-
+ crates/zakura-consensus/src/primitives.rs     | 20 ++++++++++++++++++-
+ .../src/components/sync/end_of_support.rs     | 18 ++++++++++-------
+ 4 files changed, 36 insertions(+), 9 deletions(-)
+
+diff --git a/crates/zakura-chain/src/shutdown.rs b/crates/zakura-chain/src/shutdown.rs
+index a654bbb..2d6b8e5 100644
+--- a/crates/zakura-chain/src/shutdown.rs
++++ b/crates/zakura-chain/src/shutdown.rs
+@@ -27,3 +27,8 @@ pub fn is_shutting_down() -> bool {
+ pub fn set_shutting_down() {
+     IS_SHUTTING_DOWN.store(true, Ordering::SeqCst);
+ }
++
++/// Resets the Zakura shutdown flag to `false` before restarting an in-process node.
++pub fn clear_shutting_down() {
++    IS_SHUTTING_DOWN.store(false, Ordering::SeqCst);
++}
+diff --git a/crates/zakura-consensus/src/lib.rs b/crates/zakura-consensus/src/lib.rs
+index 78851a1..2934a3f 100644
+--- a/crates/zakura-consensus/src/lib.rs
++++ b/crates/zakura-consensus/src/lib.rs
+@@ -61,7 +61,7 @@ pub use block::{
+ pub use checkpoint::{VerifyCheckpointError, MAX_CHECKPOINT_BYTE_COUNT, MAX_CHECKPOINT_HEIGHT_GAP};
+ pub use config::Config;
+ pub use error::BlockError;
+-pub use primitives::{halo2, redjubjub, redpallas};
++pub use primitives::{halo2, init_batch_verifiers, redjubjub, redpallas};
+ 
+ #[cfg(feature = "sprout")]
+ pub use primitives::{ed25519, groth16};
+diff --git a/crates/zakura-consensus/src/primitives.rs b/crates/zakura-consensus/src/primitives.rs
+index 1af8aac..3f83c3b 100644
+--- a/crates/zakura-consensus/src/primitives.rs
++++ b/crates/zakura-consensus/src/primitives.rs
+@@ -1,6 +1,5 @@
+ //! Asynchronous verification of cryptographic primitives.
+ 
+-#[cfg(any(test, feature = "internal-bench"))]
+ use std::sync::LazyLock;
+ 
+ use tokio::sync::oneshot::error::RecvError;
+@@ -23,6 +22,25 @@ mod sighashes;
+ 
+ pub use sighashes::BundleSighashes;
+ 
++/// Forces creation of the global batch verifier services on the active Tokio runtime.
++pub fn init_batch_verifiers() {
++    LazyLock::force(&redjubjub::VERIFIER);
++    LazyLock::force(&redpallas::VERIFIER);
++    LazyLock::force(&sapling::VERIFIER);
++    LazyLock::force(&halo2::VERIFIER_PRE_NU6_2);
++    LazyLock::force(&halo2::VERIFIER_NU6_2);
++    LazyLock::force(&halo2::VERIFIER_NU6_3_ONWARD);
++    LazyLock::force(&halo2::VERIFYING_KEY_NU6_3_ONWARD);
++    LazyLock::force(&halo2::VERIFYING_KEY_NU6_2);
++    LazyLock::force(&halo2::VERIFYING_KEY_PRE_NU6_2);
++    #[cfg(feature = "sprout")]
++    {
++        LazyLock::force(&ed25519::VERIFIER);
++        LazyLock::force(&groth16::JOINSPLIT_VERIFIER);
++        LazyLock::force(&groth16::params::SPROUT);
++    }
++}
++
+ /// The maximum batch size for any of the batch verifiers.
+ const MAX_BATCH_SIZE: usize = 64;
+ 
+diff --git a/crates/zakurad/src/components/sync/end_of_support.rs b/crates/zakurad/src/components/sync/end_of_support.rs
+index 0e3b67c..b1498c4 100644
+--- a/crates/zakurad/src/components/sync/end_of_support.rs
++++ b/crates/zakurad/src/components/sync/end_of_support.rs
+@@ -2,7 +2,7 @@
+ 
+ use std::time::Duration;
+ 
+-use eyre::Report;
++use eyre::{eyre, Report};
+ 
+ use zakura_chain::{
+     block::Height,
+@@ -99,7 +99,7 @@ pub async fn start(
+                     // A difference between two u32 heights is exactly representable as f64.
+                     metrics::gauge!(EOS_REMAINING_BLOCKS_METRIC).set(remaining_blocks as f64);
+                 }
+-                check(tip_height, &network);
++                check(tip_height, &network)?;
+             }
+         } else {
+             info!("Release always valid in Testnet");
+@@ -163,13 +163,15 @@ pub fn remaining_blocks(tip_height: Height, network: &Network) -> Option<i64> {
+         .map(|last_supported_height| i64::from(last_supported_height.0) - i64::from(tip_height.0))
+ }
+ 
+-/// Check if the current release is too old and panic if so.
+-pub fn check(tip_height: Height, network: &Network) {
++/// Check if the current release is too old and return an error if so.
++///
++/// The error stops the node through its task supervisor, so a process hosting it survives the halt.
++pub fn check(tip_height: Height, network: &Network) -> Result<(), Report> {
+     info!("Checking if Zakura release is inside support range ...");
+ 
+     let Some(panic_height) = end_of_support_height(network) else {
+         info!("Release always valid outside Mainnet");
+-        return;
++        return Ok(());
+     };
+     // Convert the warning lead to blocks at the halt height's target spacing,
+     // so it covers the same days across target-spacing changes like ZIP 259.
+@@ -182,13 +184,13 @@ pub fn check(tip_height: Height, network: &Network) {
+     let warn_height = Height(panic_height.0.saturating_sub(warning_blocks));
+ 
+     if tip_height > panic_height {
+-        panic!(
++        return Err(eyre!(
+             "{EOS_PANIC_MESSAGE_HEADER} past the last supported Mainnet height {}. \
+             \nRelease name: {}, Estimated release height: {ESTIMATED_RELEASE_HEIGHT} \
+             \nHint: Download and install the latest Zakura release from: https://github.com/zakura-core/zakura/releases/latest",
+             panic_height.0,
+             release_version()
+-        );
++        ));
+     } else if tip_height > warn_height {
+         warn!(
+             "{EOS_WARN_MESSAGE_HEADER} at block {}. \
+@@ -198,6 +200,8 @@ pub fn check(tip_height: Height, network: &Network) {
+     } else {
+         info!("Zakura release is supported until block {}, please report bugs at https://github.com/zakura-core/zakura/issues", panic_height.0);
+     }
++
++    Ok(())
+ }
+ 
+ #[cfg(test)]
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,21 @@
+[package]
+name = "zakurad-c-smoke"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Loads libzakurad_c, runs a regtest node, and verifies in-memory gRPC/RPC and offline pruning"
+
+[[bin]]
+name = "zakurad-c-smoke"
+path = "src/main.rs"
+
+[dependencies]
+libc = "0.2"
+prost = "0.14"
+serde_json = "1"
+tokio = { version = "1.44", features = ["rt", "net", "time"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+
+[build-dependencies]
+tonic-prost-build = { version = "0.14", default-features = false }
