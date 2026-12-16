@@ -51,7 +51,9 @@ in
       kill -0 "$z" 2>/dev/null || fail "zakurad exited"
       sleep 0.5
     done
-    rpc generate '[3]' | grep -q '"result"' || fail "generate"
+    # A refusal also carries "result" (null), so look for the mined hashes.
+    mined=$(rpc generate '[3]')
+    echo "$mined" | grep -q '"result":\[' || fail "generate: $mined"
 
     ${lightwalletd}/bin/lightwalletd --no-tls-very-insecure --grpc-bind-addr 127.0.0.1:39077 \
       --http-bind-addr 127.0.0.1:39078 --rpchost 127.0.0.1 --rpcport 38242 --rpcuser x --rpcpassword x \
