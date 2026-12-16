@@ -1,0 +1,16 @@
+{
+  global:
+    ZAKURAD_free;
+    ZAKURAD_free_bytes;
+    ZAKURAD_grpc;
+    ZAKURAD_last_error;
+    ZAKURAD_prune_state;
+    ZAKURAD_rpc;
+    ZAKURAD_start;
+    ZAKURAD_state;
+    ZAKURAD_status_json;
+    ZAKURAD_stop;
+    ZAKURAD_version;
+  local:
+    *;
+};
