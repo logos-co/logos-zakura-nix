@@ -1,4 +1,4 @@
-From 3dfe0b424cb800dba8f59b5a34a077a5855fdf31 Mon Sep 17 00:00:00 2001
+From 17dd7f127c533c0301d706d63a3e47c0bf09ce61 Mon Sep 17 00:00:00 2001
 From: Dario Gabriel Lipicar <dario@status.im>
 Date: Mon, 14 Dec 2026 16:34:47 -0300
 Subject: [PATCH 3/3] zakura-rpc: add in-memory JSON-RPC service and disable
@@ -11,10 +11,10 @@ Subject: [PATCH 3/3] zakura-rpc: add in-memory JSON-RPC service and disable
  3 files changed, 67 insertions(+), 17 deletions(-)
 
 diff --git a/crates/zakura-rpc/src/methods.rs b/crates/zakura-rpc/src/methods.rs
-index 75cd69a..4275f87 100644
+index 0e271c2..00c2782 100644
 --- a/crates/zakura-rpc/src/methods.rs
 +++ b/crates/zakura-rpc/src/methods.rs
-@@ -106,7 +106,7 @@ use crate::{
+@@ -108,7 +108,7 @@ use crate::{
  };
  
  pub(crate) mod hex_data;
@@ -23,7 +23,7 @@ index 75cd69a..4275f87 100644
  pub(crate) mod types;
  
  use hex_data::HexData;
-@@ -3744,24 +3744,10 @@ where
+@@ -3818,24 +3818,10 @@ where
  
      fn stop(&self) -> Result<String> {
          #[cfg(not(target_os = "windows"))]

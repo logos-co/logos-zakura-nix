@@ -1,4 +1,4 @@
-From 1d61b396b6cc24b982c8619108c833ad2b03b764 Mon Sep 17 00:00:00 2001
+From 73a51baaedabfb229acd1441a41773114c061abf Mon Sep 17 00:00:00 2001
 From: Dario Gabriel Lipicar <dario@status.im>
 Date: Mon, 14 Dec 2026 16:17:34 -0300
 Subject: [PATCH 2/3] zakurad: expose network, state, and rpc_impl in
@@ -10,10 +10,10 @@ Subject: [PATCH 2/3] zakurad: expose network, state, and rpc_impl in
  2 files changed, 9 insertions(+)
 
 diff --git a/crates/zakurad/src/commands/start.rs b/crates/zakurad/src/commands/start.rs
-index 4bca1fc..dbc47ca 100644
+index bf39b51..cc5f4ed 100644
 --- a/crates/zakurad/src/commands/start.rs
 +++ b/crates/zakurad/src/commands/start.rs
-@@ -1358,6 +1358,9 @@ impl StartCmd {
+@@ -1529,6 +1529,9 @@ impl StartCmd {
          node_tasks.supervise("rpc transaction queue", rpc_tx_queue_handle, Ok);
  
          let node_services = ready.as_ref().map(|_| crate::node::NodeServices {
