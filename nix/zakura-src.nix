@@ -3,13 +3,13 @@
 { pkgs }:
 
 let
-  version = "1.10.0";
+  version = "1.11.0";
 
   upstream = pkgs.fetchFromGitHub {
     owner = "zakura-core";
     repo = "zakura";
     rev = "v${version}";
-    hash = "sha256-HYPBTLEbnhdLkkmuJUo0T7MiWw3nTPGkSBqDF02FPCw=";
+    hash = "sha256-JAKaT12c9c499hERnK5iMMoNn8YqxA+ZIntB0HEnB0Q=";
   };
 
   patchDir = ../patches/zakura;

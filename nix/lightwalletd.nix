@@ -2,9 +2,9 @@
 { pkgs, goos ? null }:
 
 let
-  version = "0.6.3";
+  version = "0.7.0";
 
-  # lightwalletd 0.6 needs Go 1.26.10+, newer than the pinned nixpkgs' 1.25.0. Go 1.27 built from
+  # lightwalletd 0.6+ needs Go 1.26.10+, newer than the pinned nixpkgs' 1.25.0. Go 1.27 built from
   # source on nixpkgs' recipe, bootstrapped by that 1.25 (its own bootstrap, 1.22, is too old).
   bootstrap = pkgs.buildPackages.go_1_25;
   go = pkgs.buildPackages.go_1_25.overrideAttrs (old: {
@@ -29,9 +29,9 @@ in
     owner = "zcash";
     repo = "lightwalletd";
     rev = "v${version}";
-    hash = "sha256-NA0n4bKks+4BdUCmm0/wclYYbjwSg/+B5XTHnQbB1Eo=";
+    hash = "sha256-R4yP2ZlzWFtnLWmq1llnEUI+gQQoWkEwQstuzCrBnIg=";
   };
-  vendorHash = "sha256-nkPT+WK0sUiAtkF0PZDo71yGHLGqOxd4qvo6DZHkIbI=";
+  vendorHash = "sha256-Z55VWAQJA6WJOc5+GBfJx2cv0UdelEuCkQUmMk17/VE=";
   subPackages = [ "." ];
   ldflags = [ stamp ];
   doCheck = false;
